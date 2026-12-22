@@ -1,10 +1,22 @@
-// Database access for the edge functions. Uses the service role key that Supabase
-// gives every edge function automatically — it never leaves the server.
+// Database access for the edge functions. Uses the project's SECRET key, which Supabase
+// gives every edge function automatically (SUPABASE_SECRET_KEYS, a JSON map of name → key).
+// It never leaves the server. The legacy service_role key (retiring in 2027) is only a
+// fallback in case no secret key exists, and that fallback is logged loudly.
 import { createClient } from 'npm:@supabase/supabase-js@2.120.0';
+
+function serverKey(): string {
+  try {
+    const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') ?? '{}') as Record<string, string>;
+    const key = keys.default ?? Object.values(keys)[0];
+    if (key) return key;
+  } catch { /* fall through */ }
+  console.error('[db] No secret key found in SUPABASE_SECRET_KEYS — falling back to the legacy service_role key');
+  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+}
 
 export const db = createClient(
   Deno.env.get('SUPABASE_URL')!,
-  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+  serverKey(),
   { auth: { persistSession: false, autoRefreshToken: false } },
 );
 

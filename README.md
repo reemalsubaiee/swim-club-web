@@ -88,6 +88,8 @@ docs/payment-gateway.md     UPayments notes: endpoints, signing, webhook payload
 
 1. Apply the files in `supabase/migrations/` in order, then `supabase/seed/catalog.sql`.
 2. Deploy the functions in `supabase/functions/` with **JWT verification off**. They're public endpoints that do their own checks: webhook signature, admin check, cron secret.
+   - The functions reach the database with the project's **secret key** (`sb_secret_…`). Supabase passes it to them automatically as `SUPABASE_SECRET_KEYS`.
+   - Keep at least one secret key under Project Settings → API Keys. The legacy `service_role` key is only a logged fallback, and Supabase retires legacy keys in 2027.
 3. Add **Edge Function secrets**:
    - `UPAYMENTS_BASE_URL` (sandbox: `https://sandboxapi.upayments.com/api/v1`)
    - `UPAYMENTS_API_KEY`
