@@ -13,3 +13,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# local screenshots / evidence (keep out of the public repo)
+*.pdf
