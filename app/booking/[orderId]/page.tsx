@@ -1,51 +1,40 @@
 import Link from 'next/link';
-import { Calendar, CircleAlert, CircleCheck, Clock, LoaderCircle, MapPin, Users, Waves } from 'lucide-react';
+import { Calendar, CircleAlert, CircleCheck, Clock, LoaderCircle, MapPin, RotateCcw, Users, Waves } from 'lucide-react';
 import { group as groupOf, periodOf, season as seasonOf, shift as shiftOf } from '@/lib/data';
 import { dateRange, fmt } from '@/lib/booking';
-import { applyPaymentResult, getBooking } from '@/lib/store';
-import { getPaymentStatus } from '@/lib/upayments';
+import { bookingStatus } from '@/lib/api';
 import { ConfirmationToast } from '@/components/ConfirmationToast';
-import { RetryPayment, StatusPoller } from './client';
+import { LiveStatus, RetryPayment, StatusPoller } from './client';
 
 export const metadata = { title: 'Your booking · Swim Club' };
 
-const FAILED = ['NOT CAPTURED', 'CANCELED', 'FAILED', 'ERROR'];
-
-/** UPayments sends the parent back here (returnUrl and cancelUrl) with ?track_id=…
-    The query string is NOT trusted: we ask UPayments for the real status on the server. */
-export default async function BookingResult({ params, searchParams }: {
-  params: Promise<{ orderId: string }>;
-  searchParams: Promise<Record<string, string | string[] | undefined>>;
-}) {
+/** UPayments sends the parent back here (returnUrl and cancelUrl) with ?result=…&track_id=…
+    The query string is IGNORED: pasting ?status=success or ?result=CAPTURED changes nothing.
+    The page shows what the database says; only the signed webhook can mark a booking paid.
+    <LiveStatus> keeps the page current: a refund (or a late webhook) shows up without reloading. */
+export default async function BookingResult({ params }: { params: Promise<{ orderId: string }> }) {
   const { orderId } = await params;
-  const q = await searchParams;
-  let booking = await getBooking(orderId);
+  const r = await bookingStatus(orderId);
+  const booking = r.ok ? r.data.booking : null;
+  const checkFailed = !r.ok;
 
   if (!booking) {
     return (
       <main className="app"><div className="screen">
-        <div className="done-hero"><h2>Booking not found</h2><p className="muted">Check the link, or start a new booking.</p></div>
+        {!r.ok && r.error !== 'Booking not found.' && <StatusPoller />}
+        <div className="done-hero">{!r.ok && r.error !== 'Booking not found.'
+          ? <><h2>We couldn&apos;t load your booking</h2><p className="muted">{r.error} This page will try again.</p></>
+          : <><h2>Booking not found</h2><p className="muted">Check the link, or start a new booking.</p></>}</div>
       </div><div className="footer"><Link className="btn lg block" href="/">Back to seasons</Link></div></main>
     );
   }
 
-  const trackId = (typeof q.track_id === 'string' && q.track_id) || booking.trackId;
-  let checkFailed = false;
-  if (booking.status === 'pending' && trackId) {
-    try {
-      const s = await getPaymentStatus(trackId);
-      const terminal = s.result === 'CAPTURED' || (FAILED.includes(s.result) && s.status !== 'PENDING');
-      booking = (await applyPaymentResult(orderId, { source: 'status-check', result: s.result, terminal, trackId, paymentId: s.payment_id ?? undefined })) ?? booking;
-    } catch (err) {
-      console.error('[booking] status check failed', err);
-      checkFailed = true;
-    }
-  }
-
+  const live = <LiveStatus bookingId={booking.bookingId} status={booking.paymentStatus} />;
   const season = seasonOf(booking.seasonId), period = periodOf(booking.seasonId, booking.periodId);
   const sh = shiftOf(booking.shiftId), grp = groupOf(booking.groupId);
   const classLine = `${grp.name} · ${season.name} ${season.year}`;
   const ref = orderId.slice(-6).toUpperCase();
+  const label = booking.paymentStatus === 'paid' ? 'Paid' : booking.paymentStatus === 'refunded' ? 'Refunded' : 'Total';
 
   const details = (
     <div className="card">
@@ -56,13 +45,34 @@ export default async function BookingResult({ params, searchParams }: {
       <div className="detail"><Users size={18} />{booking.names.join(', ')}</div>
       <div className="sep" />
       {booking.discount > 0 && <div className="line discount"><span>Family discount</span><span>−{fmt(booking.discount)}</span></div>}
-      <div className="line total"><span>{booking.status === 'paid' ? 'Paid' : 'Total'}</span><span>{fmt(booking.total)}</span></div>
+      <div className="line total"><span>{label}</span><span>{fmt(booking.paymentStatus === 'refunded' ? booking.refundedAmount ?? booking.total : booking.total)}</span></div>
     </div>
   );
 
-  if (booking.status === 'paid') {
+  if (booking.paymentStatus === 'refunded') {
+    const when = booking.refundedAt ? new Date(booking.refundedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kuwait' }) : '';
     return (
       <main className="app">
+        {live}
+        <ConfirmationToast message="Your booking was refunded" />
+        <div className="screen">
+          <div className="done-hero">
+            <span className="done-icon" style={{ background: 'var(--accent)', color: 'var(--accent-fg)' }}><RotateCcw size={32} aria-hidden /></span>
+            <h2>Booking refunded</h2>
+            <p className="muted">Booking ref <span className="ref" style={{ color: 'var(--foreground)' }}>{ref}</span>{when && ` · ${when}`}</p>
+          </div>
+          {details}
+          <div className="alert"><RotateCcw size={18} aria-hidden /><div><strong>When the money arrives</strong>KNET refunds usually reach your account within 4 hours; card refunds can take up to 14 days.</div></div>
+        </div>
+        <div className="footer"><Link className="btn lg block outline" href="/">Book another class</Link></div>
+      </main>
+    );
+  }
+
+  if (booking.paymentStatus === 'paid') {
+    return (
+      <main className="app">
+        {live}
         <ConfirmationToast message="Payment received · Booking confirmed" />
         <div className="screen">
           <div className="done-hero">
@@ -78,9 +88,26 @@ export default async function BookingResult({ params, searchParams }: {
     );
   }
 
-  if (booking.status === 'failed') {
+  if (booking.paymentStatus === 'expired') {
     return (
       <main className="app">
+        <div className="screen">
+          <div className="done-hero">
+            <span className="done-icon" style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}><Clock size={34} aria-hidden /></span>
+            <h2>This booking has expired</h2>
+            <p className="muted">It wasn&apos;t paid in time, so the spots were released. No money was taken.</p>
+          </div>
+          {details}
+        </div>
+        <div className="footer"><Link className="btn lg block" href="/">Book again</Link></div>
+      </main>
+    );
+  }
+
+  if (booking.paymentStatus === 'failed') {
+    return (
+      <main className="app">
+        {live}
         <div className="screen">
           <div className="done-hero">
             <span className="done-icon" style={{ background: 'var(--warning-soft)', color: 'var(--warning)' }}><CircleAlert size={34} aria-hidden /></span>
@@ -90,7 +117,7 @@ export default async function BookingResult({ params, searchParams }: {
           {details}
         </div>
         <div className="footer">
-          <RetryPayment booking={{ seasonId: booking.seasonId, periodId: booking.periodId, shiftId: booking.shiftId, groupId: booking.groupId, names: booking.names, method: booking.method }} total={booking.total} />
+          <RetryPayment bookingId={booking.bookingId} total={booking.total} />
           <Link className="btn ghost block" href="/">Start over</Link>
         </div>
       </main>
@@ -99,6 +126,7 @@ export default async function BookingResult({ params, searchParams }: {
 
   return (
     <main className="app">
+      {live}
       <StatusPoller />
       <div className="screen">
         <div className="done-hero">

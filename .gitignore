@@ -10,3 +10,6 @@ next-env.d.ts
 
 # local booking store (stand-in for a database)
 .data/
+
+.vercel
+.env*

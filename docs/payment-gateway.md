@@ -117,21 +117,13 @@ Source: https://developers.upayments.com/reference/test-cards
 
 ---
 
-## Built (sandbox)
+## Built
 
-| File | What it does |
-|---|---|
-| `lib/upayments.ts` | Signs requests (checked against the docs' test vectors), Make Charge, Get Payment Status, webhook signature check + body parser |
-| `app/api/pay/route.ts` | Validates the booking, recomputes the price on the server, saves it as *pending*, returns the payment link |
-| `app/api/payments/webhook/route.ts` | Raw body → signature + 60 s timestamp check (401 if bad) → applies the result → 200 |
-| `app/booking/[orderId]/` | Return/cancel page: asks Get Payment Status, shows *booked*, *didn't go through* (with Try again) or *checking…* (auto-refresh) |
-| `lib/store.ts` | Tiny JSON file store in `.data/` — replace with a real database before deploying |
+The integration now runs in Supabase Edge Functions (`initiate-payment`, `payment-webhook`, `booking-status`, `expire-bookings`, `refund-payment`). Keys are Supabase Edge Function secrets. Architecture, states and setup are in the [README](../README.md).
 
-**Receiving real webhooks.** UPayments can't reach `localhost`. To get them, put the app on a public URL (a deploy or a tunnel) and set both values in `.env.local` to that URL:
-`APP_URL=https://…` and `UPAYMENTS_NOTIFICATION_URL=https://…/api/payments/webhook`.
-Until then, the result page's status check confirms payments, and signed test webhooks can be sent to the local endpoint.
+Webhook URL (sent as `notificationUrl` on every charge): `https://<project-ref>.supabase.co/functions/v1/payment-webhook`.
 
-## How this fits the Swim Club app (original plan)
+## Original plan (before building)
 
 1. **Pay button.** It calls our own server route `POST /api/pay` with the booking details.
 2. **Server route.** It recalculates the total on the server (including the 10% / 15% family discount). It never takes the amount from the browser. Then it signs the request, calls `POST /charge` and returns `data.link`.

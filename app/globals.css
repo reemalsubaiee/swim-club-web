@@ -3,7 +3,7 @@
   --background: #f7f9fb; --foreground: #0f172a; --card: #ffffff; --popover: #ffffff;
   --primary: #0a7aad; --primary-fg: #ffffff; --secondary: #eef2f6; --secondary-fg: #1e293b;
   --muted: #f1f5f9; --muted-fg: #64748b; --accent: #e6f4fb; --accent-fg: #075985;
-  --destructive: #dc2626; --success: #15803d; --success-soft: #e7f7ee;
+  --destructive: #dc2626; --destructive-soft: #fdecec; --success: #15803d; --success-soft: #e7f7ee;
   --warning: #b45309; --warning-soft: #fef3e2; --border: #e2e8f0; --input: #d5dee8; --ring: #0ea5e9;
   --page: #dde2e8;
   --hero-deep: #0b54a3; --brand-mark: #0b5aa3; --hero-ink: #ffffff; --white-button-fg: #0b2540;
@@ -24,7 +24,7 @@
     --background: #060b16; --foreground: #f8fafc; --card: #0d1424; --popover: #111a2c;
     --primary: #38bdf8; --primary-fg: #06121f; --secondary: #1a2335; --secondary-fg: #f1f5f9;
     --muted: #141c2c; --muted-fg: #94a3b8; --accent: #0c2a3b; --accent-fg: #bae6fd;
-    --destructive: #f87171; --success: #4ade80; --success-soft: #0e2a1c;
+    --destructive: #f87171; --destructive-soft: #2c1214; --success: #4ade80; --success-soft: #0e2a1c;
     --warning: #fbbf24; --warning-soft: #2a1f0a; --border: #1e293b; --input: #263247; --ring: #38bdf8;
     --page: #03060c;
     --season-winter-tint: #0369a133; --season-winter-ink: #e2e8f0;
@@ -74,6 +74,16 @@ h1, h2, h3, p { margin: 0; }
 .badge.warning { background: var(--warning-soft); color: var(--warning); }
 .badge.accent { background: var(--accent); color: var(--accent-fg); }
 .badge.outline { background: transparent; color: var(--muted-fg); border-color: var(--border); }
+.badge.danger { background: var(--destructive-soft); color: var(--destructive); }
+/* One colour per payment_status (admin list): */
+.status-pending { background: var(--secondary); color: var(--secondary-fg); }
+.status-awaiting_payment { background: var(--warning-soft); color: var(--warning); }
+.status-paid { background: var(--success-soft); color: var(--success); }
+.status-failed { background: var(--destructive-soft); color: var(--destructive); }
+.status-expired { background: transparent; color: var(--muted-fg); border-color: var(--border); }
+.status-refunded { background: var(--accent); color: var(--accent-fg); }
+@keyframes flash { from { box-shadow: 0 0 0 2px var(--primary); } to { box-shadow: 0 0 0 0 transparent; } }
+.card.flash { animation: flash 1.6s ease-out; }
 
 /* ---------- Season card (RowCard) ---------- */
 .rowcard { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--card); text-align: left; cursor: pointer; transition: transform .1s, opacity .1s; }

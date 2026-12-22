@@ -1,9 +1,9 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Calendar, Clock, MapPin, Sparkles, Users } from 'lucide-react';
+import { ArrowRight, Calendar, Clock, LoaderCircle, MapPin, Sparkles, Users } from 'lucide-react';
 import { GROUPS, MAX_KIDS, SEASONS, SHIFTS, group as groupOf, periodOf, season as seasonOf, shift as shiftOf, type PeriodId } from '@/lib/data';
 import { dateRange, discountRate, fmt, spotsLeft, totals, unitPrice } from '@/lib/booking';
-import { startPayment } from './booking/[orderId]/client';
+import { createBooking, initiatePayment, type Booking } from '@/lib/api';
 import { ClubMark } from '@/components/ClubMark';
 import { SeasonCard } from '@/components/SeasonCard';
 import { Chips } from '@/components/Chips';
@@ -15,11 +15,6 @@ import { Footer, StepHeader } from '@/components/StepHeader';
 
 type Step = 'seasons' | 'class' | 'children' | 'review' | 'pay';
 const FLOW: Step[] = ['class', 'children', 'review', 'pay'];
-const METHODS = [
-  { id: 'knet', label: 'KNET', sub: 'Debit' },
-  { id: 'card', label: 'Card', sub: 'Visa · MC' },
-  { id: 'apple', label: 'Apple Pay', sub: 'Wallet' },
-];
 
 export default function Home() {
   const [step, setStep] = useState<Step>('seasons');
@@ -28,9 +23,14 @@ export default function Home() {
   const [shiftId, setShiftId] = useState(SHIFTS[0].id);
   const [groupId, setGroupId] = useState<string | null>(null);
   const [names, setNames] = useState<string[]>(['']);
-  const [method, setMethod] = useState('knet');
+  const [booking, setBooking] = useState<Booking | null>(null);   // saved + priced by the server
+  const [saving, setSaving] = useState(false);
   const [paying, setPaying] = useState(false);
-  const [payError, setPayError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /* Locks set synchronously on the first tap: a fast double-tap can't send two requests
+     (React state updates too late for that). Released only on error or when coming back. */
+  const confirmLock = useRef(false);
+  const payLock = useRef(false);
 
   /* ---- navigation: each step is a browser history entry so the phone's back gesture works ---- */
   const stepRef = useRef(step);
@@ -39,7 +39,7 @@ export default function Home() {
   const go = (s: Step) => { history.pushState({ step: s }, ''); show(s); };
   const back = () => history.back();
   const reset = useCallback(() => {
-    setGroupId(null); setNames(['']); setPeriodId('p1'); setShiftId(SHIFTS[0].id); setMethod('knet'); setPayError(null);
+    setGroupId(null); setNames(['']); setPeriodId('p1'); setShiftId(SHIFTS[0].id); setBooking(null); setError(null);
   }, []);
   useEffect(() => {
     if (!history.state?.step) history.replaceState({ step: 'seasons' }, '');
@@ -72,15 +72,27 @@ export default function Home() {
   const setKidCount = (n: number) => setNames(prev => (n > prev.length ? [...prev, ...Array(n - prev.length).fill('')] : prev.slice(0, n)));
 
   const startSeason = (id: string) => { reset(); setSeasonId(id); go('class'); };
-  /* Pay: the server recomputes the price, saves a pending booking and returns the UPayments link. */
-  const pay = async () => {
-    setPaying(true); setPayError(null);
-    const err = await startPayment({ seasonId, periodId, shiftId, groupId, names, method });
-    if (err) { setPayError(err); setPaying(false); }
+  /* Confirm: the create-booking edge function saves the booking and prices it from the database. */
+  const confirmBooking = async () => {
+    if (!groupId || confirmLock.current) return;
+    confirmLock.current = true; setSaving(true); setError(null);
+    const r = await createBooking({ seasonId, periodId, shiftId, groupId, names: names.map(n => n.trim()) });
+    setSaving(false); confirmLock.current = false;
+    if (!r.ok) { setError(r.error); return; }
+    setBooking(r.data.booking);
+    go('pay');
+  };
+  /* Pay Now: sends ONLY the booking ID. initiate-payment looks up the price and returns the UPayments URL. */
+  const payNow = async () => {
+    if (!booking || payLock.current) return;
+    payLock.current = true; setPaying(true); setError(null);   // disabled from the first tap…
+    const r = await initiatePayment(booking.bookingId);
+    if (!r.ok) { setError(r.error); setPaying(false); payLock.current = false; return; }
+    window.location.href = r.data.paymentUrl;                   // …and stays disabled until the redirect
   };
   /* Coming back from the UPayments page with the browser's back button: re-enable Pay. */
   useEffect(() => {
-    const onShow = (e: PageTransitionEvent) => { if (e.persisted) setPaying(false); };
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) { payLock.current = false; setPaying(false); } };
     window.addEventListener('pageshow', onShow);
     return () => window.removeEventListener('pageshow', onShow);
   }, []);
@@ -203,28 +215,42 @@ export default function Home() {
             )}
           </div>
           <Footer>
-            <button type="button" className="btn lg block" onClick={() => go('pay')}>Continue to payment <ArrowRight size={18} aria-hidden /></button>
+            {error && <p className="small" role="alert" style={{ color: 'var(--destructive)' }}>{error}</p>}
+            <button type="button" className="btn lg block" disabled={saving} onClick={confirmBooking}>
+              {saving ? <><LoaderCircle size={18} className="spin" aria-hidden />Saving your booking…</> : <>Confirm booking <ArrowRight size={18} aria-hidden /></>}
+            </button>
           </Footer>
         </>
       )}
 
-      {/* ---------------- 5. Pay ---------------- */}
-      {step === 'pay' && grp && (
+      {/* ---------------- 5. Booking confirmation + Pay Now ---------------- */}
+      {step === 'pay' && grp && booking && (
         <>
-          <StepHeader step={flowIndex} title="Pay" onBack={() => !paying && back()} />
+          <StepHeader step={flowIndex} title="Booking confirmation" onBack={() => !paying && back()} />
           <div className="screen">
-            <Chips label="Payment method" value={method} onChange={setMethod} options={METHODS} />
-            <div className="card">
-              <div className="line"><span className="muted">{classLine}</span></div>
-              <div className="line"><span className="muted">{kids} {kids === 1 ? 'child' : 'children'}{t.rate > 0 && `, ${Math.round(t.rate * 100)}% off`}</span><span>{t.rate > 0 && <s className="muted small">{fmt(t.subtotal)}</s>}</span></div>
-              <div className="sep" />
-              <div className="line total"><span>To pay</span><span>{fmt(t.total)}</span></div>
+            <div className="alert" role="status">
+              <Sparkles size={18} aria-hidden />
+              <div><strong>Booking saved · ref {booking.bookingId.slice(-6).toUpperCase()}</strong>Pay within 30 minutes to keep these spots.</div>
             </div>
-            <p className="small muted">You&apos;ll pay on the secure UPayments page, then come back here. Test mode: no real money is taken.</p>
-            {payError && <p className="small" role="alert" style={{ color: 'var(--destructive)' }}>{payError}</p>}
+            <div className="card">
+              <div style={{ fontWeight: 600, fontSize: 17 }}>{classLine}</div>
+              <div className="detail"><Calendar size={18} />{period.name} · {dateRange(period.start, period.end)}</div>
+              <div className="detail"><Clock size={18} />{sh.dayLabel} · {sh.time}</div>
+              <div className="detail"><MapPin size={18} />{grp.pool}</div>
+              <div className="detail"><Users size={18} />{booking.names.join(', ')}</div>
+            </div>
+            {/* Amounts below come from the server (create-booking), not from this page. */}
+            <div className="card">
+              <div className="line"><span className="muted">{booking.names.length} {booking.names.length === 1 ? 'child' : 'children'}</span><span>{fmt(booking.subtotal)}</span></div>
+              {booking.discount > 0 && <div className="line discount"><span>Family discount</span><span>−{fmt(booking.discount)}</span></div>}
+              <div className="sep" />
+              <div className="line total"><span>To pay</span><span>{fmt(booking.total)}</span></div>
+            </div>
+            <p className="small muted">You&apos;ll pay on the secure UPayments page (KNET or card), then come back here. Test mode: no real money is taken.</p>
+            {error && <p className="small" role="alert" style={{ color: 'var(--destructive)' }}>{error}</p>}
           </div>
           <Footer>
-            <PayButton amount={t.total} paying={paying} onPay={pay} />
+            <PayButton amount={booking.total} paying={paying} onPay={payNow} />
           </Footer>
         </>
       )}
