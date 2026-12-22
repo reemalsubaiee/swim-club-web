@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# secrets: payment keys live here, never commit
+.env
+.env*.local
+
+# local booking store (stand-in for a database)
+.data/
